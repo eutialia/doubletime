@@ -15,60 +15,26 @@ import SwiftUI
 /// sub-hour offset between the two zones. In 12-hour mode each cell tints by
 /// ITS OWN period (warm amber = AM, cool indigo = PM) and shows hh12 digits.
 struct TimeGlyph: View {
-    let secondaryLabel: String
-    let secondaryTimezone: TimeZone
-    let primaryLabel: String
-    let primaryTimezone: TimeZone
-    let now: Date
-    var hour12: Bool = false
+    let reading: GlyphReading
     var variant: GlyphVariant = .arc
     var blinkColon: Bool = false
-    /// Pointer-over state of the status item (or a settings exemplar chip).
-    var hovered: Bool = false
 
     var body: some View {
-        let sweep = ClockModel.anchoredSweep(secondary: secondaryTimezone, primary: primaryTimezone, at: now)
-        let secondaryHour = ClockModel.hour(for: secondaryTimezone, at: now, hour12: hour12)
-        let primaryHour = ClockModel.hour(for: primaryTimezone, at: now, hour12: hour12)
-        // Hover rolls the minute to the secondary zone ONLY when the sub-hour
-        // indicator is showing — the exact predicate that draws the arc.
-        // TrailingMinute keeps one always-present Text (replica-safe) that
-        // content-transitions when this resolution changes.
-        let showsSecondaryMinute = hovered && sweep.fraction > 0
-        let primaryMinute = ClockModel.minute(for: primaryTimezone, at: now)
-        let minute = showsSecondaryMinute
-            ? ClockModel.minute(for: secondaryTimezone, at: now) : primaryMinute
-        let secondaryPeriod = hour12 ? ClockModel.period(for: secondaryTimezone, at: now) : nil
-        let primaryPeriod = hour12 ? ClockModel.period(for: primaryTimezone, at: now) : nil
-
         // .center: digits are centered inside the 16pt cells and the 10pt
         // trailing :mm centers against them (web uses flex align center).
         HStack(alignment: .center, spacing: DesignTokens.glyphSpacing) {
-            HourCell(label: secondaryLabel, hour: secondaryHour,
-                     fraction: sweep.fraction, clockwise: sweep.clockwise,
-                     variant: variant, tone: .secondary, period: secondaryPeriod)
-            HourCell(label: primaryLabel, hour: primaryHour,
-                     fraction: 0, tone: .primary, period: primaryPeriod)
-            TrailingMinute(minute: minute, blink: blinkColon,
-                           swapped: showsSecondaryMinute,
-                           rollsUp: sweep.clockwise, secondaryPeriod: secondaryPeriod)
+            HourCell(label: reading.secondary.label, hour: reading.secondary.hour,
+                     fraction: reading.sweepFraction, clockwise: reading.sweepsClockwise,
+                     variant: variant, tone: .secondary, period: reading.secondary.period)
+            HourCell(label: reading.primary.label, hour: reading.primary.hour,
+                     fraction: 0, tone: .primary, period: reading.primary.period)
+            // One always-present Text that content-transitions when the minute
+            // changes, which the menu bar's replica windows need.
+            TrailingMinute(minute: reading.minute, blink: blinkColon,
+                           swapped: reading.showsSecondaryMinute,
+                           rollsUp: reading.sweepsClockwise, secondaryPeriod: reading.secondary.period)
                 .padding(.leading, DesignTokens.trailingMinuteLeadingOffset)
         }
         .padding(.horizontal, DesignTokens.glyphHorizontalPadding)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(
-            "\(secondaryLabel) \(secondaryHour)\(spell(secondaryPeriod)), "
-            + "\(primaryLabel) \(primaryHour)\(spell(primaryPeriod)) \(primaryMinute)"
-        )
-    }
-
-    /// Speaks the 12-hour period for VoiceOver (empty in 24-hour mode, where the
-    /// hour is already unambiguous).
-    private func spell(_ period: ClockModel.Period?) -> String {
-        switch period {
-        case .am: " AM"
-        case .pm: " PM"
-        case nil: ""
-        }
     }
 }

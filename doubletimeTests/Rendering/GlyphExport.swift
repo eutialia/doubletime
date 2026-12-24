@@ -15,7 +15,7 @@ import Testing
 /// GLYPH_EXPORT_DIR so ordinary test runs skip it. The sandboxed host app can
 /// only write inside its own container, so export there and copy out:
 ///
-///   DIR="$HOME/Library/Containers/com.lhdev.doubletime/Data/tmp"
+///   DIR="$HOME/Library/Containers/com.lhdev.doubletime.testing/Data/tmp"
 ///   TEST_RUNNER_GLYPH_EXPORT_DIR="$DIR" xcodebuild test \
 ///     -project doubletime.xcodeproj -scheme doubletime \
 ///     -destination 'platform=macOS,arch=arm64' \
@@ -50,9 +50,11 @@ struct GlyphExport {
         // The 16-hour JST/PDT offset is whole-hour, so the sub-hour ring
         // intentionally draws nothing here.
         let glyph = TimeGlyph(
-            secondaryLabel: "JST", secondaryTimezone: TimeZone(identifier: "Asia/Tokyo")!,
-            primaryLabel: "PDT", primaryTimezone: TimeZone(identifier: "America/Los_Angeles")!,
-            now: Self.reference, variant: .arc
+            reading: GlyphReading(
+                secondary: .init(label: "JST", timezone: timezone("Asia/Tokyo")),
+                primary: .init(label: "PDT", timezone: timezone("America/Los_Angeles")),
+                hour12: false, hovered: false, at: Self.reference
+            )
         )
         try export(glyph, as: "menubar.png", to: directory)
     }
@@ -63,9 +65,11 @@ struct GlyphExport {
         // Kathmandu (+5:45) over PDT: a quarter-hour pair, so hover rolls
         // :34 → :19 — both digits change, recolored to the secondary tone.
         let glyph = TimeGlyph(
-            secondaryLabel: "KAT", secondaryTimezone: TimeZone(identifier: "Asia/Kathmandu")!,
-            primaryLabel: "PDT", primaryTimezone: TimeZone(identifier: "America/Los_Angeles")!,
-            now: Self.reference, variant: .arc, hovered: true
+            reading: GlyphReading(
+                secondary: .init(label: "KAT", timezone: timezone("Asia/Kathmandu")),
+                primary: .init(label: "PDT", timezone: timezone("America/Los_Angeles")),
+                hour12: false, hovered: true, at: Self.reference
+            )
         )
         try export(glyph, as: "menubar-hover.png", to: directory)
     }

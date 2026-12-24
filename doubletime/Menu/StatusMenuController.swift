@@ -25,7 +25,6 @@ final class StatusMenuController: NSObject {
     let menu = NSMenu()
 
     private let clock: ClockModel
-    private let onOpen: () -> Void
     private let onClose: () -> Void
     private let onSettings: () -> Void
     private let onQuit: () -> Void
@@ -35,13 +34,11 @@ final class StatusMenuController: NSObject {
 
     init(
         clock: ClockModel,
-        onOpen: @escaping () -> Void,
         onClose: @escaping () -> Void,
         onSettings: @escaping () -> Void,
         onQuit: @escaping () -> Void
     ) {
         self.clock = clock
-        self.onOpen = onOpen
         self.onClose = onClose
         self.onSettings = onSettings
         self.onQuit = onQuit
@@ -132,10 +129,11 @@ final class StatusMenuController: NSObject {
 extension StatusMenuController: NSMenuDelegate {
     func menuWillOpen(_ menu: NSMenu) {
         refreshRows(at: .now)
-        onOpen()
+        clock.menuIsOpen = true
     }
 
     func menuDidClose(_ menu: NSMenu) {
+        clock.menuIsOpen = false
         onClose()
     }
 }

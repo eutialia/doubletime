@@ -54,22 +54,19 @@ final class ClockModel {
         }
     }
 
-    /// nil ⇒ the system zone (`.autoupdatingCurrent`). The primary zone is
-    /// user-selectable in v2 (v1 hardcoded it).
+    /// nil ⇒ the system zone.
     var primaryTimezoneIdentifier: String? {
-        didSet {
-            primaryTimezone = Self.resolve(primaryTimezoneIdentifier)
-            defaults.setOrRemove(primaryTimezoneIdentifier, forKey: Self.primaryTimezoneKey)
-        }
+        didSet { defaults.setOrRemove(primaryTimezoneIdentifier, forKey: Self.primaryTimezoneKey) }
     }
 
-    /// The resolved primary zone, kept in sync with `primaryTimezoneIdentifier`.
-    /// The nil case stores `.autoupdatingCurrent` itself (a live zone that tracks
-    /// the system), never a resolved snapshot.
-    private(set) var primaryTimezone: TimeZone
-
-    private nonisolated static func resolve(_ id: String?) -> TimeZone {
-        id.flatMap(TimeZone.init(identifier:)) ?? .autoupdatingCurrent
+    /// The pinned zone, or the Mac's. Reading `systemZoneGeneration` makes every view that shows a
+    /// following primary redraw when the Mac's zone changes, instead of at its next minute tick.
+    var primaryTimezone: TimeZone {
+        guard let pinned = primaryTimezoneIdentifier.flatMap(TimeZone.init(identifier:)) else {
+            _ = systemZoneGeneration
+            return systemTimezone()
+        }
+        return pinned
     }
 
     /// True when the primary zone follows the system rather than a pinned id.
@@ -85,35 +82,43 @@ final class ClockModel {
         didSet { defaults.setOrRemove(primaryLabelOverride, forKey: Self.primaryLabelKey) }
     }
 
-    /// Derived-default label cache, keyed by zone identifier and validated against
-    /// the zone's current UTC offset so DST transitions recompute. Excluded from
-    /// observation: it is a pure memo of the pure derivation, mutated on the hot
-    /// path (during view body) where triggering observation would be unsafe.
-    @ObservationIgnored private var labelCache: [String: (offset: Int, label: String)] = [:]
-
-    private func cachedDefaultLabel(for tz: TimeZone, at date: Date) -> String {
-        let offset = tz.secondsFromGMT(for: date)
-        if let cached = labelCache[tz.identifier], cached.offset == offset {
-            return cached.label
-        }
-        let label = Self.defaultLabel(for: tz, at: date)
-        labelCache[tz.identifier] = (offset, label)
-        return label
-    }
-
     func secondaryLabel(at date: Date) -> String {
-        Self.sanitizedLabel(secondaryLabelOverride) ?? cachedDefaultLabel(for: secondaryTimezone, at: date)
+        Self.sanitizedLabel(secondaryLabelOverride) ?? Self.defaultLabel(for: secondaryTimezone, at: date)
     }
 
     func primaryLabel(at date: Date) -> String {
-        Self.sanitizedLabel(primaryLabelOverride) ?? cachedDefaultLabel(for: primaryTimezone, at: date)
+        Self.sanitizedLabel(primaryLabelOverride) ?? Self.defaultLabel(for: primaryTimezone, at: date)
+    }
+
+    func label(isPrimary: Bool, at date: Date) -> String {
+        isPrimary ? primaryLabel(at: date) : secondaryLabel(at: date)
+    }
+
+    /// Takes what the user typed in a zone's label field. An emptied field goes back to the derived
+    /// code. SwiftUI also writes the field's own text back when the user leaves it without typing,
+    /// and saving that would freeze a derived code for good.
+    func typeLabel(_ text: String, isPrimary: Bool, at date: Date) {
+        guard text != label(isPrimary: isPrimary, at: date) else { return }
+        if isPrimary {
+            primaryLabelOverride = Self.sanitizedLabel(text)
+        } else {
+            secondaryLabelOverride = Self.sanitizedLabel(text)
+        }
+    }
+
+    /// The zone button's title: `Tokyo (JST)`, or `System (PST)` while the primary follows the Mac.
+    func zoneTitle(isPrimary: Bool, at date: Date) -> String {
+        let city = isPrimary && primaryIsSystem
+            ? "System"
+            : Self.cityName(from: isPrimary ? primaryTimezone : secondaryTimezone)
+        return "\(city) (\(label(isPrimary: isPrimary, at: date)))"
     }
 
     // MARK: Zone selection
 
     /// Commits a choice made in the zone picker. `nil` means the system zone,
     /// which only the primary row offers; a nil pick on the secondary row is
-    /// ignored, as is an identifier no `TimeZone` recognizes.
+    /// ignored.
     ///
     /// Picking the row that is already selected is a no-op, deliberately: the
     /// commit clears that row's label override (so the field falls back to the
@@ -149,20 +154,29 @@ final class ClockModel {
 
     // MARK: System zone tracking
 
-    /// Bumped whenever the Mac's timezone changes. StatusBarView reads this in its
-    /// body so a "System (auto)" primary repaints at once instead of at the next
-    /// minute tick.
-    private(set) var systemZoneGeneration = 0
+    /// The Mac's zone. Injected because a test cannot change the Mac's own.
+    @ObservationIgnored private let systemTimezone: () -> TimeZone
 
-    /// True while the pointer is over the status item. Transient interaction
-    /// state — deliberately NOT persisted (no didSet → UserDefaults): it is
-    /// meaningless across launches, like systemZoneGeneration.
-    var statusItemHovered = false
+    /// Bumped whenever the Mac's timezone changes (see `primaryTimezone`).
+    private var systemZoneGeneration = 0
+
+    // MARK: Pointer and menu
+
+    var pointerIsOverStatusItem = false
+    var menuIsOpen = false
+
+    /// Shows the secondary minute. Pointer events keep arriving behind an open menu, and the minute
+    /// must not swap there.
+    var statusItemHovered: Bool { pointerIsOverStatusItem && !menuIsOpen }
 
     @ObservationIgnored private var systemZoneObserver: (any NSObjectProtocol)?
 
-    init(defaults: UserDefaults = .standard) {
+    init(
+        defaults: UserDefaults = .standard,
+        systemTimezone: @escaping () -> TimeZone = { .autoupdatingCurrent }
+    ) {
         self.defaults = defaults
+        self.systemTimezone = systemTimezone
         let savedId = defaults.string(forKey: Self.secondaryTimezoneKey)
         secondaryTimezone = savedId.flatMap(TimeZone.init(identifier:))
             ?? TimeZone(identifier: "Asia/Tokyo")
@@ -177,8 +191,6 @@ final class ClockModel {
             defaults.removeObject(forKey: Self.primaryTimezoneKey)
         }
         primaryTimezoneIdentifier = primaryId
-        // didSet does not fire during init — resolve the stored zone explicitly.
-        primaryTimezone = Self.resolve(primaryId)
         secondaryLabelOverride = defaults.string(forKey: Self.secondaryLabelKey)
         primaryLabelOverride = defaults.string(forKey: Self.primaryLabelKey)
         hour12 = defaults.bool(forKey: Self.hour12Key)
@@ -190,7 +202,7 @@ final class ClockModel {
             forName: .NSSystemTimeZoneDidChange, object: nil, queue: .main
         ) { [weak self] _ in
             // `.main` guarantees this runs on the main thread ⇒ MainActor.
-            MainActor.assumeIsolated { self?.systemZoneDidChange() }
+            MainActor.assumeIsolated { self?.systemZoneGeneration &+= 1 }
         }
     }
 
@@ -198,12 +210,6 @@ final class ClockModel {
         if let systemZoneObserver {
             NotificationCenter.default.removeObserver(systemZoneObserver)
         }
-    }
-
-    private func systemZoneDidChange() {
-        // Offsets may have changed; drop the cache so labels re-derive.
-        labelCache.removeAll()
-        systemZoneGeneration &+= 1
     }
 
     // MARK: Label helpers
@@ -226,28 +232,10 @@ final class ClockModel {
         return clamped.isEmpty ? nil : clamped
     }
 
-    /// The default 2–5 char code for a zone at a given instant when the user has
-    /// set no override. Date-aware so it honors DST (America/New_York → EST in
-    /// winter, EDT in summer; Europe/London → GMT/BST):
-    /// 1. the zone's own abbreviation for that instant, if purely alphabetic
-    ///    (accepts EST/EDT/GMT/BST; rejects offset strings like "GMT+5:30");
-    /// 2. else a purely-alphabetic abbreviationDictionary entry mapping to the id
-    ///    (covers Asia/Kolkata → IST, Asia/Tokyo → JST, whose abbreviation(for:)
-    ///    returns an offset string);
-    /// 3. else the first 3 letters of the city name (Asia/Kathmandu → KAT).
+    /// The code a zone shows when the user has typed none: the one in use there at `date` (EST in
+    /// winter, EDT in summer), else the first 3 letters of the city (Asia/Kathmandu → KAT).
     nonisolated static func defaultLabel(for tz: TimeZone, at date: Date) -> String {
-        if let abbreviation = tz.abbreviation(for: date),
-           !abbreviation.isEmpty, abbreviation.allSatisfy(\.isLetter) {
-            return abbreviation
-        }
-        let alphaAbbreviations = TimeZone.abbreviationDictionary
-            .filter { $0.value == tz.identifier && $0.key.allSatisfy(\.isLetter) }
-            .keys
-            .sorted()
-        if let abbreviation = alphaAbbreviations.first {
-            return abbreviation
-        }
-        return String(cityName(from: tz).prefix(3)).uppercased()
+        ZoneCodes.current(for: tz, at: date) ?? String(cityName(from: tz).filter(\.isLetter).prefix(3)).uppercased()
     }
 
     // MARK: Zone offsets
@@ -368,6 +356,18 @@ final class ClockModel {
     /// so :30 always snaps to exactly 2 segments. 0 ⇒ draw nothing.
     nonisolated static func segmentQuarters(fraction: Double) -> Int {
         Int((fraction * 4).rounded())
+    }
+
+    // MARK: Glyph
+
+    func glyph(at date: Date) -> GlyphReading {
+        GlyphReading(
+            secondary: .init(label: secondaryLabel(at: date), timezone: secondaryTimezone),
+            primary: .init(label: primaryLabel(at: date), timezone: primaryTimezone),
+            hour12: hour12,
+            hovered: statusItemHovered,
+            at: date
+        )
     }
 
     // MARK: Colon blink
