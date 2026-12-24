@@ -1,5 +1,5 @@
 //
-//  LoginItemModelTests.swift
+//  LoginItemScenarios.swift
 //  doubletimeTests
 //
 
@@ -44,7 +44,7 @@ final class MockLoginItemService: LoginItemService {
 private struct RegistrationRefused: Error {}
 
 @MainActor
-struct LoginItemModelTests {
+struct LoginItemScenarios {
     // MARK: Reading the system's state
 
     /// The model has no stored preference — it must adopt whatever the service

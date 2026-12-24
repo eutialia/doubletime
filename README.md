@@ -28,6 +28,19 @@ The name and the itch both come from [One Clock](https://elaworkshop.github.io/o
 
 Open `doubletime.xcodeproj`, set your signing team, and run. Targets macOS 26.0; SwiftUI, no dependencies.
 
+## Testing
+
+The `doubletime` scheme runs the property tests and scenarios (⌘U). The `UI Tests` scheme drives the real app in the menu bar: it moves the pointer, and macOS may ask for your password first. Both use a copy of the app with its own identifier, so they never touch your clock or its settings. Run them one after the other, because each ends the other's copy.
+
+From the command line, reusing compiled output across checkouts:
+
+```sh
+xcodebuild test -project doubletime.xcodeproj -scheme doubletime -destination platform=macOS,arch=arm64 \
+  -xcconfig Config/CompilationCache.xcconfig -derivedDataPath .build/dd
+```
+
+`scripts/mutate.py` breaks the app one change at a time and reports the breaks no test notices.
+
 ## License
 
 Copyright © 2026 eutialia. Licensed under the [GNU General Public License v3.0 or later](LICENSE).

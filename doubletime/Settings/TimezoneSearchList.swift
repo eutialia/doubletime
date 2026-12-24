@@ -75,15 +75,13 @@ struct TimezoneSearchList: View {
                         }
                     }
                     .onAppear {
-                        let target = TimezoneSearch.scrollTarget(
-                            currentIdentifier: currentIdentifier,
-                            options: options,
-                            showsSystemRow: systemRow
-                        )
-                        if let target {
-                            proxy.scrollTo(target, anchor: .center)
+                        if searchText.isEmpty {
+                            proxy.scrollTo(currentIdentifier ?? TimezoneSearch.systemRowID, anchor: .center)
                         }
                     }
+                    // A new list per search, so results start at the top. A kept one stays where
+                    // it was scrolled to: "america" opened at Thule.
+                    .id(searchText)
                 }
                 .frame(height: 260)
             }

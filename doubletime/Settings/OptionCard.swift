@@ -23,6 +23,10 @@ struct OptionCard: View {
     private static let ist = TimeZone(identifier: "Asia/Kolkata")!
     private static let lax = TimeZone(identifier: "America/Los_Angeles")!
 
+    private static func zone(_ timezone: TimeZone) -> GlyphReading.Zone {
+        GlyphReading.Zone(label: ClockModel.defaultLabel(for: timezone, at: exemplar), timezone: timezone)
+    }
+
     var body: some View {
         Button(action: onSelect) {
             VStack(alignment: .leading, spacing: 10) {
@@ -114,14 +118,14 @@ struct OptionCard: View {
         private func chip(hovered: Bool) -> some View {
             GlyphChip(fixedHeight: 52) {
                 TimeGlyph(
-                    secondaryLabel: ClockModel.defaultLabel(for: secondary, at: OptionCard.exemplar),
-                    secondaryTimezone: secondary,
-                    primaryLabel: ClockModel.defaultLabel(for: primary, at: OptionCard.exemplar),
-                    primaryTimezone: primary,
-                    now: OptionCard.exemplar,
-                    hour12: hour12,
-                    variant: variant,
-                    hovered: hovered
+                    reading: GlyphReading(
+                        secondary: OptionCard.zone(secondary),
+                        primary: OptionCard.zone(primary),
+                        hour12: hour12,
+                        hovered: hovered,
+                        at: OptionCard.exemplar
+                    ),
+                    variant: variant
                 )
             }
         }

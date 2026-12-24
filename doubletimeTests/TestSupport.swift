@@ -26,95 +26,63 @@ func timezone(_ identifier: String) -> TimeZone {
 /// for Los Angeles).
 let reference = utcInstant(month: 4, day: 20, hour: 12)
 
-/// A quarter-hour pair (Kathmandu +5:45 over PDT) so BOTH minute digits
-/// differ between the zones — the strongest swap exercise.
-func hoverGlyph(hovered: Bool, secondaryId: String = "Asia/Kathmandu") -> some View {
-    TimeGlyph(
-        secondaryLabel: "KAT", secondaryTimezone: timezone(secondaryId),
-        primaryLabel: "PDT", primaryTimezone: timezone("America/Los_Angeles"),
-        now: reference, variant: .arc, hovered: hovered
-    )
+/// User defaults that live and die with the instance. Every typed getter and setter routes through
+/// these three overrides, so no test reaches the real preferences.
+final class InMemoryDefaults: UserDefaults, @unchecked Sendable {
+    private var values: [String: Any]
+
+    init(_ values: [String: Any] = [:]) {
+        self.values = values
+        super.init(suiteName: nil)!
+    }
+
+    override func object(forKey defaultName: String) -> Any? { values[defaultName] }
+    override func set(_ value: Any?, forKey defaultName: String) { values[defaultName] = value }
+    override func removeObject(forKey defaultName: String) { values[defaultName] = nil }
 }
 
-/// Exemplar glyph shared by the rendering tests below.
-var exemplarGlyph: some View {
-    TimeGlyph(
-        secondaryLabel: "PDT", secondaryTimezone: timezone("America/Los_Angeles"),
-        primaryLabel: "IST", primaryTimezone: timezone("Asia/Kolkata"),
-        now: reference, variant: .arc
-    )
+/// SplitMix64: the same inputs for a property on every run.
+struct SeededGenerator: RandomNumberGenerator {
+    private var state: UInt64
+
+    init(seed: UInt64) { state = seed }
+
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var mixed = state
+        mixed = (mixed ^ (mixed >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        mixed = (mixed ^ (mixed >> 27)) &* 0x94D0_49BB_1331_11EB
+        return mixed ^ (mixed >> 31)
+    }
 }
 
-/// A throwaway `UserDefaults` suite for the tests that touch persistence or
-/// need a `ClockModel`. Swift Testing builds one suite instance per test, so
-/// holding this as a stored property gives every test its own private store,
-/// and `deinit` erases the domain when the test ends — no run can leave keys
-/// behind in real preferences.
-///
-/// Honest about what cleanup cannot do: `cfprefsd` recreates an empty ~42-byte
-/// plist moments after `deinit` deletes the file, so a run still ends with one
-/// empty (contentless) plist per scratch suite in the container's Preferences
-/// directory. Nothing readable survives — and the next run's first
-/// `ScratchDefaults` sweeps those leftovers away before creating its own.
-final class ScratchDefaults: @unchecked Sendable {
-    /// One prefix for every scratch domain, so the sweep can recognise its own
-    /// leftovers and nothing else.
-    static let suiteNamePrefix = "com.lhdev.doubletime.tests."
+/// Every zone the picker offers.
+let allZones: [TimeZone] = TimezoneOption.all.map(\.timezone)
 
-    let suiteName = "\(ScratchDefaults.suiteNamePrefix)\(UUID().uuidString)"
-    let store: UserDefaults
+/// Instants a zone is likeliest to get wrong: around its clock changes and around midnight and noon
+/// there, with random ones between, from 2024 to 2033.
+func instants(for zone: TimeZone, using random: inout SeededGenerator) -> [Date] {
+    let anywhere = Date(timeIntervalSince1970: .random(in: 1_704_067_200...1_988_150_400, using: &random))
+    let transition = zone.nextDaylightSavingTimeTransition(after: anywhere)
+    let localMidnight = anywhere.addingTimeInterval(
+        -TimeInterval((Int(anywhere.timeIntervalSince1970) + zone.secondsFromGMT(for: anywhere)) % 86_400)
+    )
+    let edges = [localMidnight, localMidnight.addingTimeInterval(43_200), transition].compactMap(\.self)
+    return [anywhere] + edges.flatMap { [$0.addingTimeInterval(-1), $0, $0.addingTimeInterval(1)] }
+}
 
-    init() {
-        // `static let` is lazy and runs exactly once per process, and the first
-        // ScratchDefaults is built before this run has written any plist of its
-        // own — so the sweep can only ever see PREVIOUS runs' leftovers.
-        _ = Self.sweepStalePlists
-        // A UUID suite name is always a valid domain. A nil here would mean the
-        // store silently became the real one, which must never happen.
-        store = UserDefaults(suiteName: suiteName)!
-    }
+/// The zone's wall clock as plain arithmetic: whole seconds since 1970 at its own offset.
+func wallSeconds(_ zone: TimeZone, _ date: Date) -> Int {
+    Int(date.timeIntervalSince1970.rounded(.down)) + zone.secondsFromGMT(for: date)
+}
 
-    /// A second handle on the same domain — how a persistence test shows a
-    /// value survived the instance that wrote it instead of living in memory.
-    func reopened() -> UserDefaults {
-        UserDefaults(suiteName: suiteName)!
-    }
-
-    /// A `ClockModel` over this scratch suite — the one way the render and menu
-    /// tests get a model without writing to the developer's real preferences.
-    @MainActor func makeClock() -> ClockModel {
-        ClockModel(defaults: store)
-    }
-
-    deinit {
-        store.removePersistentDomain(forName: suiteName)
-        // Emptying the domain leaves an empty plist behind, and one per test
-        // adds up fast — delete the file too. Flush first: with writes still
-        // pending, cfprefsd recreates the file moments after the delete.
-        CFPreferencesAppSynchronize(suiteName as CFString)
-        if let url = Self.preferencesDirectory?.appending(path: "\(suiteName).plist") {
-            try? FileManager.default.removeItem(at: url)
-        }
-    }
-
-    private static var preferencesDirectory: URL? {
-        FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)
-            .first?.appending(path: "Preferences")
-    }
-
-    /// Deletes the empty plists earlier runs left behind (see the type's note),
-    /// bounding the leak at one run's worth instead of letting it accumulate.
-    private static let sweepStalePlists: Void = {
-        guard let directory = preferencesDirectory,
-              let contents = try? FileManager.default.contentsOfDirectory(
-                  at: directory, includingPropertiesForKeys: nil
-              )
-        else { return }
-        for url in contents
-        where url.pathExtension == "plist" && url.lastPathComponent.hasPrefix(suiteNamePrefix) {
-            try? FileManager.default.removeItem(at: url)
-        }
-    }()
+/// A clock at `reference` with Los Angeles as the primary zone.
+func exemplar(secondary: String, hour12: Bool = false, hovered: Bool = false) -> GlyphReading {
+    GlyphReading(
+        secondary: .init(label: "KAT", timezone: timezone(secondary)),
+        primary: .init(label: "PDT", timezone: timezone("America/Los_Angeles")),
+        hour12: hour12, hovered: hovered, at: reference
+    )
 }
 
 /// The byte-level pixel snapshot every render test compares. One helper so the

@@ -17,10 +17,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var hostingView: NSHostingView<StatusBarView>!
     private var hoverTracker: StatusItemHoverTracker?
     private var statusMenu: StatusMenuController?
-    /// Gates the hover flag while the item's menu is up (see the tracker
-    /// closure): tracking events must not resurface the swap behind the menu.
-    private var menuIsOpen = false
-
     /// The intents' `@Dependency var clock` resolves from this registration.
     /// It happens at init, the earliest point the instance exists, because
     /// AppIntents gives no ordering guarantee against the launch callbacks
@@ -33,14 +29,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         // The status bar never derives an item's length from SwiftUI content
         // (variableLength + subview constraints collapses to zero width), so
-        // the view reports its ideal width and we set the length explicitly —
-        // at launch and again whenever labels/timezone change in Settings.
-        hostingView = NSHostingView(rootView: StatusBarView(clock: clock) { [weak self] width in
-            let length = ceil(width) + Self.statusItemPadding
-            Task { @MainActor in
-                self?.statusItem?.length = length
+        // the length is set here, once: the glyph is equally wide whatever it shows.
+        hostingView = NSHostingView(rootView: StatusBarView(
+            clock: clock,
+            onSpokenChange: { [weak self] spoken in
+                Task { @MainActor in
+                    self?.statusItem?.button?.setAccessibilityLabel(spoken)
+                }
             }
-        })
+        ))
         hostingView.layoutSubtreeIfNeeded()
 
         let statusItem = NSStatusBar.system.statusItem(
@@ -54,17 +51,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
             // Hover rolls the trailing :mm to the secondary minute (TimeGlyph).
             // Tracked on the button so the whole item, padding included, is the
-            // hover surface. This closure is the SINGLE write point for the
-            // flag: hover means pointer-over AND no open menu (the .activeAlways
-            // area outlives menu tracking, so an enter mustn't resurface the
-            // swap behind an open menu), and the @Observable flag only mutates
-            // on real changes — every write invalidates the live status item.
-            hoverTracker = StatusItemHoverTracker(view: button) { [weak self] hovering in
-                guard let self else { return }
-                let hovered = hovering && !self.menuIsOpen
-                if self.clock.statusItemHovered != hovered {
-                    self.clock.statusItemHovered = hovered
-                }
+            // hover surface.
+            hoverTracker = StatusItemHoverTracker(view: button) { [clock] hovering in
+                clock.pointerIsOverStatusItem = hovering
             }
         }
 
@@ -73,18 +62,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // the menu closes — force-sync hover around the menu's lifetime.
         let statusMenu = StatusMenuController(
             clock: clock,
-            onOpen: { [weak self] in
-                guard let self else { return }
-                menuIsOpen = true
-                if clock.statusItemHovered {
-                    clock.statusItemHovered = false
-                }
-            },
-            onClose: { [weak self] in
-                guard let self else { return }
-                menuIsOpen = false
-                hoverTracker?.sync()
-            },
+            onClose: { [weak self] in self?.hoverTracker?.sync() },
             onSettings: { [weak self] in self?.openSettings() },
             onQuit: { NSApplication.shared.terminate(nil) }
         )

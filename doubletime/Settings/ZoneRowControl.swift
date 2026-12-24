@@ -15,21 +15,6 @@ struct ZoneRowControl: View {
 
     @State private var showPicker = false
 
-    private var timezone: TimeZone { isPrimary ? clock.primaryTimezone : clock.secondaryTimezone }
-    private var override: String? { isPrimary ? clock.primaryLabelOverride : clock.secondaryLabelOverride }
-    // A settings surface, not the live glyph — `.now` is fine for the derived code.
-    private var resolvedCode: String {
-        isPrimary ? clock.primaryLabel(at: .now) : clock.secondaryLabel(at: .now)
-    }
-
-    private var dropdownTitle: String {
-        let code = resolvedCode
-        if isPrimary && clock.primaryIsSystem {
-            return "System (\(code))"
-        }
-        return "\(ClockModel.cityName(from: timezone)) (\(code))"
-    }
-
     var body: some View {
         HStack(spacing: 8) {
             dropdownButton
@@ -45,7 +30,7 @@ struct ZoneRowControl: View {
             showPicker = true
         } label: {
             HStack(spacing: 6) {
-                Text(dropdownTitle)
+                Text(clock.zoneTitle(isPrimary: isPrimary, at: .now))
                     .font(DesignTokens.settingsBody.weight(.medium))
                     .foregroundStyle(DesignTokens.textStrong)
                     .lineLimit(1)
@@ -94,20 +79,11 @@ struct ZoneRowControl: View {
             .shadow(color: .black.opacity(0.06), radius: 1, y: 1)
     }
 
+    // A settings surface, not the live glyph — `.now` is fine for the derived code.
     private var codeBinding: Binding<String> {
         Binding(
-            get: { resolvedCode.uppercased() },
-            set: { setOverride(sanitize($0)) }
+            get: { clock.label(isPrimary: isPrimary, at: .now) },
+            set: { clock.typeLabel($0, isPrimary: isPrimary, at: .now) }
         )
-    }
-
-    /// Uppercase, strip to A–Z0–9, cap at 5 characters — the shared clamp.
-    private func sanitize(_ raw: String) -> String? {
-        ClockModel.sanitizedLabel(raw)
-    }
-
-    private func setOverride(_ value: String?) {
-        if isPrimary { clock.primaryLabelOverride = value }
-        else { clock.secondaryLabelOverride = value }
     }
 }
