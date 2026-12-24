@@ -39,6 +39,8 @@ xcodebuild test -project doubletime.xcodeproj -scheme doubletime -destination pl
   -xcconfig Config/CompilationCache.xcconfig -derivedDataPath .build/dd
 ```
 
+GitHub runs the `doubletime` tests and a Release build on every pull request; run `UI Tests` yourself first.
+
 `scripts/mutate.py` breaks the app one change at a time and reports the breaks no test notices.
 
 ## License
